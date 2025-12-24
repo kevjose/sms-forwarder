@@ -5,22 +5,25 @@ import Typography from '@mui/material/Typography';
 import TextField from '@mui/material/TextField';
 import Button from '@mui/material/Button';
 import Switch from '@mui/material/Switch';
-import ToggleButton from '@mui/material/ToggleButton';
-import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
+import Chip from '@mui/material/Chip';
+import Divider from '@mui/material/Divider';
 import IconButton from '@mui/material/IconButton';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
-import AddIcon from '@mui/icons-material/Add';
+import EmailOutlinedIcon from '@mui/icons-material/EmailOutlined';
+import SendOutlinedIcon from '@mui/icons-material/SendOutlined';
+import SettingsOutlinedIcon from '@mui/icons-material/SettingsOutlined';
+import ScienceOutlinedIcon from '@mui/icons-material/ScienceOutlined';
 import { RuleCondition, RedactionPattern, CreateRuleInput } from '../types';
 import { useRule, useCreateRule, useUpdateRule } from '../hooks/useRules';
-import { ConditionRow, RecipientInput, RedactionPatternInput, RuleTestSection } from '../components/rules';
+import { SectionCard, ConditionInput, RecipientInput, RedactionPatternInput, RuleTestSection } from '../components/rules';
 import { LoadingSpinner } from '../components/common';
 
-const defaultCondition: Omit<RuleCondition, 'id'> = {
-  field: 'sender',
-  operator: 'contains',
-  value: '',
-  caseSensitive: false,
-};
+type Operator = 'contains' | 'startsWith' | 'endsWith' | 'equals';
+
+interface SimpleCondition {
+  value: string;
+  operator: Operator;
+}
 
 export default function RuleEditor() {
   const navigate = useNavigate();
@@ -33,26 +36,18 @@ export default function RuleEditor() {
 
   const [name, setName] = useState('');
   const [enabled, setEnabled] = useState(true);
-  const [conditions, setConditions] = useState<Omit<RuleCondition, 'id'>[]>([
-    { ...defaultCondition },
-  ]);
+  const [senderCondition, setSenderCondition] = useState<SimpleCondition>({ value: '', operator: 'contains' });
+  const [bodyCondition, setBodyCondition] = useState<SimpleCondition>({ value: '', operator: 'contains' });
   const [conditionLogic, setConditionLogic] = useState<'AND' | 'OR'>('AND');
   const [recipients, setRecipients] = useState<string[]>([]);
   const [redactionPatterns, setRedactionPatterns] = useState<Omit<RedactionPattern, 'id'>[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
+  // Convert existing rule conditions to simple format
   useEffect(() => {
     if (existingRule) {
       setName(existingRule.name);
       setEnabled(existingRule.enabled);
-      setConditions(
-        existingRule.conditions.map((c) => ({
-          field: c.field,
-          operator: c.operator,
-          value: c.value,
-          caseSensitive: c.caseSensitive,
-        }))
-      );
       setConditionLogic(existingRule.conditionLogic);
       setRecipients(existingRule.recipients);
       setRedactionPatterns(
@@ -61,8 +56,59 @@ export default function RuleEditor() {
           caseSensitive: p.caseSensitive,
         }))
       );
+
+      // Group conditions by field and combine values
+      const senderConds = existingRule.conditions.filter(c => c.field === 'sender');
+      const bodyConds = existingRule.conditions.filter(c => c.field === 'body');
+
+      if (senderConds.length > 0) {
+        setSenderCondition({
+          value: senderConds.map(c => c.value).join(', '),
+          operator: senderConds[0].operator as Operator,
+        });
+      }
+
+      if (bodyConds.length > 0) {
+        setBodyCondition({
+          value: bodyConds.map(c => c.value).join(', '),
+          operator: bodyConds[0].operator as Operator,
+        });
+      }
     }
   }, [existingRule]);
+
+  // Convert simple format back to conditions array
+  const buildConditions = (): Omit<RuleCondition, 'id'>[] => {
+    const conditions: Omit<RuleCondition, 'id'>[] = [];
+
+    // Parse comma-separated sender values
+    if (senderCondition.value.trim()) {
+      const values = senderCondition.value.split(',').map(v => v.trim()).filter(v => v);
+      values.forEach(value => {
+        conditions.push({
+          field: 'sender',
+          operator: senderCondition.operator,
+          value,
+          caseSensitive: false,
+        });
+      });
+    }
+
+    // Parse comma-separated body values
+    if (bodyCondition.value.trim()) {
+      const values = bodyCondition.value.split(',').map(v => v.trim()).filter(v => v);
+      values.forEach(value => {
+        conditions.push({
+          field: 'body',
+          operator: bodyCondition.operator,
+          value,
+          caseSensitive: false,
+        });
+      });
+    }
+
+    return conditions;
+  };
 
   const validate = (): boolean => {
     const newErrors: Record<string, string> = {};
@@ -71,8 +117,9 @@ export default function RuleEditor() {
       newErrors.name = 'Rule name is required';
     }
 
-    if (conditions.some((c) => !c.value.trim())) {
-      newErrors.conditions = 'All conditions must have a value';
+    const conditions = buildConditions();
+    if (conditions.length === 0) {
+      newErrors.conditions = 'At least one condition is required';
     }
 
     if (recipients.length === 0) {
@@ -89,7 +136,7 @@ export default function RuleEditor() {
     const ruleData: CreateRuleInput = {
       name: name.trim(),
       enabled,
-      conditions,
+      conditions: buildConditions(),
       conditionLogic,
       recipients,
       redactionPatterns,
@@ -107,26 +154,18 @@ export default function RuleEditor() {
     }
   };
 
-  const addCondition = () => {
-    setConditions([...conditions, { ...defaultCondition }]);
-  };
-
-  const updateCondition = (index: number, updated: Omit<RuleCondition, 'id'>) => {
-    setConditions(conditions.map((c, i) => (i === index ? updated : c)));
-  };
-
-  const removeCondition = (index: number) => {
-    setConditions(conditions.filter((_, i) => i !== index));
-  };
-
   if (!isNew && isLoading) {
     return <LoadingSpinner message="Loading rule..." />;
   }
 
   const isSaving = createRule.isPending || updateRule.isPending;
 
+  // Build conditions for test section
+  const testConditions = buildConditions();
+
   return (
     <Box sx={{ p: 2, pb: 4 }}>
+      {/* Header */}
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 3 }}>
         <IconButton onClick={() => navigate('/rules')}>
           <ArrowBackIcon />
@@ -136,118 +175,114 @@ export default function RuleEditor() {
         </Typography>
       </Box>
 
-      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-        {/* Basic Info */}
-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-          <TextField
-            label="Rule Name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            error={!!errors.name}
-            helperText={errors.name}
-            fullWidth
-          />
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+        {/* Rule Name */}
+        <TextField
+          label="Rule Name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          error={!!errors.name}
+          helperText={errors.name || 'Give your rule a descriptive name'}
+          fullWidth
+        />
 
-          <Box
-            sx={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              p: 1.5,
-              bgcolor: 'action.hover',
-              borderRadius: 1,
-            }}
-          >
-            <Typography variant="body2">Enable rule</Typography>
-            <Switch
-              checked={enabled}
-              onChange={(e) => setEnabled(e.target.checked)}
-            />
-          </Box>
-        </Box>
-
-        {/* Conditions */}
-        <Box>
-          <Box
-            sx={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              mb: 1.5,
-            }}
-          >
-            <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-              Conditions
-            </Typography>
-            <ToggleButtonGroup
-              value={conditionLogic}
-              exclusive
-              onChange={(_, value) => value && setConditionLogic(value)}
-              size="small"
-            >
-              <ToggleButton value="AND">AND</ToggleButton>
-              <ToggleButton value="OR">OR</ToggleButton>
-            </ToggleButtonGroup>
-          </Box>
-
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            {conditionLogic === 'AND'
-              ? 'All conditions must match'
-              : 'Any condition can match'}
-          </Typography>
-
+        {/* When Message Matches */}
+        <SectionCard icon={<EmailOutlinedIcon />} title="When Message Matches">
           {errors.conditions && (
-            <Typography color="error" variant="body2" sx={{ mb: 1 }}>
+            <Typography color="error" variant="body2" sx={{ mb: 2 }}>
               {errors.conditions}
             </Typography>
           )}
 
-          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-            {conditions.map((condition, index) => (
-              <ConditionRow
-                key={index}
-                condition={condition}
-                onChange={(updated) => updateCondition(index, updated)}
-                onRemove={() => removeCondition(index)}
-                canRemove={conditions.length > 1}
-              />
-            ))}
-          </Box>
+          <ConditionInput
+            label="Sender"
+            placeholder="e.g., Bank, HDFC, ICICI"
+            value={senderCondition.value}
+            operator={senderCondition.operator}
+            onChange={(value) => setSenderCondition({ ...senderCondition, value })}
+            onOperatorChange={(operator) => setSenderCondition({ ...senderCondition, operator })}
+          />
 
-          <Button
-            startIcon={<AddIcon />}
-            onClick={addCondition}
-            sx={{ mt: 1.5 }}
-          >
-            Add Condition
-          </Button>
-        </Box>
+          <Divider sx={{ my: 2 }}>
+            <Chip
+              label={conditionLogic}
+              size="small"
+              onClick={() => setConditionLogic(conditionLogic === 'AND' ? 'OR' : 'AND')}
+              sx={{ cursor: 'pointer' }}
+            />
+          </Divider>
 
-        {/* Recipients */}
-        <Box>
+          <ConditionInput
+            label="Message body"
+            placeholder="e.g., OTP, verification code, password"
+            value={bodyCondition.value}
+            operator={bodyCondition.operator}
+            onChange={(value) => setBodyCondition({ ...bodyCondition, value })}
+            onOperatorChange={(operator) => setBodyCondition({ ...bodyCondition, operator })}
+          />
+
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
+            {conditionLogic === 'AND'
+              ? 'Both sender AND message conditions must match'
+              : 'Either sender OR message condition can match'}
+          </Typography>
+        </SectionCard>
+
+        {/* Forward To */}
+        <SectionCard icon={<SendOutlinedIcon />} title="Forward To">
           {errors.recipients && (
             <Typography color="error" variant="body2" sx={{ mb: 1 }}>
               {errors.recipients}
             </Typography>
           )}
           <RecipientInput recipients={recipients} onChange={setRecipients} />
-        </Box>
+        </SectionCard>
 
-        {/* Redaction Patterns */}
-        <Box>
+        {/* Options (collapsible) */}
+        <SectionCard
+          icon={<SettingsOutlinedIcon />}
+          title="Options"
+          collapsible
+          defaultExpanded={false}
+        >
+          <Box
+            sx={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              mb: 2,
+              p: 1.5,
+              bgcolor: 'background.default',
+              borderRadius: 1,
+            }}
+          >
+            <Typography variant="body2">Enable this rule</Typography>
+            <Switch
+              checked={enabled}
+              onChange={(e) => setEnabled(e.target.checked)}
+            />
+          </Box>
+
           <RedactionPatternInput
             patterns={redactionPatterns}
             onChange={setRedactionPatterns}
           />
-        </Box>
+        </SectionCard>
 
-        {/* Test Section */}
-        <RuleTestSection
-          conditions={conditions}
-          conditionLogic={conditionLogic}
-          enabled={enabled}
-          redactionPatterns={redactionPatterns}
-        />
+        {/* Test Rule (collapsible) */}
+        <SectionCard
+          icon={<ScienceOutlinedIcon />}
+          title="Test Rule"
+          collapsible
+          defaultExpanded={false}
+        >
+          <RuleTestSection
+            conditions={testConditions}
+            conditionLogic={conditionLogic}
+            enabled={enabled}
+            redactionPatterns={redactionPatterns}
+          />
+        </SectionCard>
 
         {/* Actions */}
         <Box sx={{ display: 'flex', gap: 2, mt: 2 }}>
